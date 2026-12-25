@@ -21,7 +21,7 @@
 | macOS Intel | `tlr-darwin-amd64` |
 | Windows | `tlr-windows-amd64.exe` |
 
-建议两端使用同一版本，以便支持相同的连接管理功能。
+两端请使用同一版本。
 
 ## 2. 生成密钥
 
@@ -95,9 +95,10 @@ systemctl daemon-reload
 systemctl enable --now tlr
 ```
 
-- Linux 上 `-rate` 是上限，不含 TCP 重传。800 只是示例，按可用带宽留余量，详见 [怎么定 -rate](../README.md#怎么定--rate)。使用 brutal 的实验模式时，服务端可追加 `-adaptive -crate auto`，客户端可改为 `-n 8 -nmax 64`。
+- Linux 上 `-rate` 是上限，包含数据和 FEC 校验帧，不含 TCP 重传。800 只是示例，按可用带宽留余量，详见 [怎么定 -rate](../README.md#怎么定--rate)。使用 brutal 的实验模式时，服务端可追加 `-adaptive -crate auto`，客户端可改为 `-n 8 -nmax 64`。
+- 服务端建议确认网卡出口 qdisc 为 `fq`（部分精简镜像可能不是默认值），可用 `sysctl net.core.default_qdisc=fq` 配置或 `tc qdisc show` 查看。
 - 示例以 root 运行。Linux 上若 `SO_RCVBUFFORCE` 权限不足，会退回 `SO_RCVBUF`，受 `net.core.rmem_max` 限制，实际缓冲可能小于申请值。
-- 密钥写在命令行里，这台机器上的其他用户能通过进程列表看到它。服务器上有其他人登录时要注意。 分享进程列表或服务日志前先遮掉 `-k` 的值。
+- 密钥写在命令行里，这台机器上的其他用户能通过进程列表看到它。服务器上有其他人登录时要注意。分享进程列表或服务日志前先遮掉 `-k` 的值。
 
 ### 3.4 放行端口
 
@@ -119,6 +120,8 @@ journalctl -u tlr -n 20 -o cat   # 看日志
 | `set brutal params: ...` | 模块版本低于 2.0。 |
 | `bad preamble from ...` | 有客户端用了不同的密钥，或者是别的东西在扫这个端口。 |
 | `TCP memory at the host's limit (...)` | 服务器的 TCP 内存达到内核压力线的 90%，隧道发不快，见 3.6。 |
+| `conn <id> salvaged (<N> frames requeued): ...` | 单条连接异常或假死被无损摘除，未确认帧已转交其他健康连接重发，业务通常不中断（属正常容错动作）。 |
+| `path freeze: 0 active tunnel conns, ...` | 所有连接同时断开，进入最多 45 秒的保活重连状态。 |
 
 ### 3.6 内存 1 GB 左右的服务器
 
@@ -138,7 +141,7 @@ echo 'net.ipv4.tcp_mem = 30000 41000 51200' > /etc/sysctl.d/90-tlr-tcpmem.conf
 sysctl -p /etc/sysctl.d/90-tlr-tcpmem.conf
 ```
 
-内存更大的机器默认值已经够高，不用改。
+内存更大的机器默认值已经够高，不用改。此外，发送端未确认留存环单会话上限为 **128 MiB**，在 1 GB 内存的小型服务器上同时要留意进程可用内存余量。
 
 ## 4. 客户端
 
@@ -154,7 +157,7 @@ chmod +x tlr-darwin-arm64
 
 - `-n 16` 是起始的连接数，连上 4 条就能用，其余在后台继续拨。服务端发现每条连接本身是瓶颈时，会让客户端把连接加到 `-nmax`（默认 64）为止，试扩没用就退回。
 - 没有 brutal 时可用 `-n 64` 并在客户端去掉 `-life 0`，让 BBR 连接轮换；这里两种服务端示例都使用 `-w 8192`。
-- macOS 第一次运行从别处拷来的文件可能被系统拦截，执行一次 `xattr -d com.apple.quarantine ./tlr-darwin-arm64`。
+- macOS 第一次运行从别处拷来的文件可能被系统拦截，执行一次 `xattr -d com.apple.quarantine ./tlr-darwin-arm64`。macOS 和 Windows 上传方向不会自动调速，示例中的 `-rate 800` 请按实际上行带宽调整。
 - Linux 客户端要长期运行，照 3.3 写一个服务，把 `ExecStart` 换成上面这条命令。
 
 ### 4.2 Windows
@@ -175,7 +178,7 @@ tlr-windows-amd64.exe -s 服务器地址:9000 -l 127.0.0.1:1081 -k 密钥 -n 16 
 |---|---|
 | `-k` | 两端相同。 |
 | `-w` | 两端相同。 |
-| 程序版本 | 建议相同；能互通的旧版不一定支持连接数请求。 |
+| 程序版本 | 两端请使用同一版本。 |
 | `-rate`、`-fec`、`-cc`、`-lane`、`-adaptive`、`-crate` | 各端只管自己发出的方向，不需要相同。 |
 
 macOS 和 Windows 客户端设不了拥塞控制，也测不了丢包：上传方向用系统默认的拥塞控制，默认 `-fec auto` 用 `2+2`，`-rate` 是固定限速，不会自动找速率。下载方向由服务端决定，不受影响。
@@ -222,4 +225,4 @@ scp tlr-linux-amd64 root@服务器:/usr/local/bin/tlr.new
 ssh root@服务器 'mv /usr/local/bin/tlr.new /usr/local/bin/tlr && systemctl restart tlr'
 ```
 
-重启服务端会断开所有连接，客户端自动重连。然后换客户端的文件并重启客户端。
+重启服务端会断开所有连接，客户端会自动重连。升级后可用 `journalctl -u tlr -n 20 -o cat` 确认服务启动正常，然后同步替换客户端文件并重启客户端。

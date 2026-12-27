@@ -157,7 +157,7 @@ chmod +x tlr-darwin-arm64
 
 - `-n 16` 是起始的连接数，连上 4 条就能用，其余在后台继续拨。服务端发现每条连接本身是瓶颈时，会让客户端把连接加到 `-nmax`（默认 64）为止，试扩没用就退回。
 - 没有 brutal 时可用 `-n 64` 并在客户端去掉 `-life 0`，让 BBR 连接轮换；这里两种服务端示例都使用 `-w 8192`。
-- macOS 第一次运行从别处拷来的文件可能被系统拦截，执行一次 `xattr -d com.apple.quarantine ./tlr-darwin-arm64`。macOS 和 Windows 上传方向不会自动调速，示例中的 `-rate 800` 请按实际上行带宽调整。
+- macOS 第一次运行从别处拷来的文件可能被系统拦截，执行一次 `xattr -d com.apple.quarantine ./tlr-darwin-arm64`。macOS 和 Windows 上传方向缺乏内核拥塞控制，但两端同步使用同一版本时，Linux 服务端会通过 `T_FEEDBACK` 动态建议上传速率与 FEC 档位（受客户端 `-rate` 上限约束）并同步 RTT；示例中的 `-rate 800` 仍应按实际上行带宽上限设定。
 - Linux 客户端要长期运行，照 3.3 写一个服务，把 `ExecStart` 换成上面这条命令。
 
 ### 4.2 Windows
@@ -181,7 +181,7 @@ tlr-windows-amd64.exe -s 服务器地址:9000 -l 127.0.0.1:1081 -k 密钥 -n 16 
 | 程序版本 | 两端请使用同一版本。 |
 | `-rate`、`-fec`、`-cc`、`-lane`、`-adaptive`、`-crate` | 各端只管自己发出的方向，不需要相同。 |
 
-macOS 和 Windows 客户端设不了拥塞控制、测不了内核丢包；两端同为 `nextgen`（`TLR3`）时，Linux 服务端会通过 `T_FEEDBACK` 自动下发上传方向建议速率与 FEC 档位（仍受客户端 `-rate` 上限约束）。连旧版服务端时上传用 `2+2` 与固定 `-rate`。下载方向由服务端决定，不受影响。
+macOS 和 Windows 客户端设不了拥塞控制、测不了内核丢包（macOS 会本地采样平滑 RTT，其余平台或冷启动时采纳服务端经 `T_FEEDBACK` 回传的 `srtt_us`）；两端同步升级到同一版本（`TLR3`）时，Linux 服务端会通过 `T_FEEDBACK` 自动下发上传方向建议速率与 FEC 档位（仍受客户端 `-rate` 上限约束）。下载方向由服务端决定，不受影响。
 
 ## 5. 让程序走代理
 
@@ -218,7 +218,7 @@ example.com:443: down 4.8 KB, up 0.6 KB, 631ms
 
 ## 7. 升级
 
-建议两端一起升级，先换服务端：
+请**两端同步升级到同一版本**（先换服务端，再换客户端），以完整启用真晚绑定、长尾 NACK、动态活跃子池和专道隔离等特性：
 
 ```sh
 scp tlr-linux-amd64 root@服务器:/usr/local/bin/tlr.new
